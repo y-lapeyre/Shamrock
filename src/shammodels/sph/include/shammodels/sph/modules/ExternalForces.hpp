@@ -22,6 +22,10 @@
 #include "shammodels/sph/SolverConfig.hpp"
 #include "shammodels/sph/modules/SolverStorage.hpp"
 #include "shamrock/scheduler/ShamrockCtx.hpp"
+#include "shamrock/solvergraph/IFieldSpan.hpp"
+#include "shamrock/solvergraph/Indexes.hpp"
+#include "shamsolvergraph/node/INode.hpp"
+#include <memory>
 
 namespace shammodels::sph::modules {
 
@@ -54,6 +58,33 @@ namespace shammodels::sph::modules {
          *
          */
         void add_ext_forces();
+
+        /**
+         * @brief Build the node adding the velocity independent external forces (analytic
+         * potentials) onto `accel`.
+         *
+         * The parameters of the forces are copied when building the node, which can then be
+         * evaluated any number of times (e.g. once per substep). Returns `nullptr` if the
+         * configuration has no velocity independent external force.
+         */
+        std::shared_ptr<shamrock::solvergraph::INode> make_node_add_forces_indep_v(
+            std::shared_ptr<shamrock::solvergraph::IFieldSpan<Tvec>> positions,
+            std::shared_ptr<shamrock::solvergraph::Indexes<u32>> sizes,
+            std::shared_ptr<shamrock::solvergraph::IFieldSpan<Tvec>> accel);
+
+        /**
+         * @brief Build the node adding the velocity dependent external forces onto `accel`,
+         * evaluated at `positions` and `velocities`.
+         *
+         * The parameters of the forces are copied when building the node, which can then be
+         * evaluated any number of times (e.g. in the iterations of an implicit kick). Returns
+         * `nullptr` if the configuration has no velocity dependent external force.
+         */
+        std::shared_ptr<shamrock::solvergraph::INode> make_node_add_forces_dep_v(
+            std::shared_ptr<shamrock::solvergraph::IFieldSpan<Tvec>> positions,
+            std::shared_ptr<shamrock::solvergraph::IFieldSpan<Tvec>> velocities,
+            std::shared_ptr<shamrock::solvergraph::Indexes<u32>> sizes,
+            std::shared_ptr<shamrock::solvergraph::IFieldSpan<Tvec>> accel);
 
         private:
         using SolverConfigExtForce     = typename Config::ExtForceConfig;
