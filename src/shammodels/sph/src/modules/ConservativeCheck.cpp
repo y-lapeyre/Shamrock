@@ -77,10 +77,16 @@ void shammodels::sph::modules::ConservativeCheck<Tvec, SPHKernel>::check_conserv
     ///////////////////////////////////
     // force sum check :
     ///////////////////////////////////
+    // with substepping axyz only holds the slow accelerations, the fast ones are in axyz_ext
+    const bool add_axyz_ext = solver_config.do_substepping();
+
     Tvec tmpa{0, 0, 0};
     scheduler().for_each_patchdata_nonempty([&](Patch cur_p, PatchDataLayer &pdat) {
         PatchDataField<Tvec> &field = pdat.get_field<Tvec>(iaxyz);
         tmpa += field.compute_sum();
+        if (add_axyz_ext) {
+            tmpa += pdat.get_field<Tvec>(iaxyz_ext).compute_sum();
+        }
     });
     Tvec sum_a = gpart_mass * shamalgs::collective::allreduce_sum(tmpa);
 
@@ -134,6 +140,17 @@ void shammodels::sph::modules::ConservativeCheck<Tvec, SPHKernel>::check_conserv
             [=](u32 item, const Tscal *du, const Tvec *v, const Tvec *a, Tscal *de) {
                 de[item] = pmass * (sycl::dot(v[item], a[item]) + du[item]);
             });
+
+        if (add_axyz_ext) {
+            sham::kernel_call(
+                q,
+                sham::MultiRef{field_v.get_buf(), pdat.get_field<Tvec>(iaxyz_ext).get_buf()},
+                sham::MultiRef{temp_de},
+                pdat.get_obj_cnt(),
+                [=](u32 item, const Tvec *v, const Tvec *a_ext, Tscal *de) {
+                    de[item] += pmass * sycl::dot(v[item], a_ext[item]);
+                });
+        }
 
         if (has_b_field) {
             PatchDataField<Tvec> &field_B_on_rho  = pdat.get_field<Tvec>(iB_on_rho);

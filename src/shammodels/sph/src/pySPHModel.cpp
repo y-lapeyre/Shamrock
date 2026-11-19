@@ -545,6 +545,43 @@ void add_instance(py::module &m, std::string name_config, std::string name_model
             },
             py::arg("show_cfl_detail"))
         .def(
+            "set_substepping",
+            [](TConfig &self,
+               bool enabled,
+               u32 max_substeps,
+               Tscal implicit_kick_tol,
+               u32 implicit_kick_max_iter) {
+                self.set_substepping(
+                    enabled, max_substeps, implicit_kick_tol, implicit_kick_max_iter);
+            },
+            py::arg("enabled"),
+            py::kw_only(),
+            py::arg("max_substeps")           = 10000,
+            py::arg("implicit_kick_tol")      = 1e-12,
+            py::arg("implicit_kick_max_iter") = 100,
+            R"==(
+    Enable or disable the substepping of the external forces (experimental).
+
+    Implements the hybrid leapfrog of Liptai & Price (2019, MNRAS 485, 819, Sec. 6.3), which reduces
+    to the external force substepping of Phantom in the Newtonian limit. The SPH (slow)
+    accelerations are integrated with the SPH timestep, while the external forces and the sink
+    particle gravity (fast accelerations) are integrated over equal substeps of it. With
+    substepping on, the ``axyz`` field holds the SPH acceleration only, and ``axyz_ext`` the fast
+    one.
+
+    Parameters
+    ----------
+    enabled : bool
+        Whether to substep the external forces.
+    max_substeps : int
+        Maximum number of substeps per SPH step, the step throws above.
+    implicit_kick_tol : float
+        Relative tolerance of the implicit kick used with velocity dependent external forces
+        (Lense-Thirring, velocity dissipation).
+    implicit_kick_max_iter : int
+        Maximum number of iterations of the implicit kick, the step throws above.
+)==")
+        .def(
             "set_particle_mass",
             [](TConfig &self, Tscal gpart_mass) {
                 self.gpart_mass = gpart_mass;
@@ -1852,6 +1889,18 @@ void add_instance(py::module &m, std::string name_config, std::string name_model
 
     All values are 0 before the first step. A condition that was not evaluated during the
     last step (e.g. ``"cfl_dt_sink_sink"`` with no sinks) keeps its previous value.
+
+    With substepping of the external forces, ``"cfl_dt_ext"`` holds the minimum over the
+    substeps of the last step of the external force CFL (including the sink-sink one), and
+    ``"cfl_dt"`` only accounts for the SPH (slow) accelerations.
+)==")
+        .def(
+            "get_last_substep_count",
+            [](T &self) {
+                return self.solver.get_last_substep_count();
+            },
+            R"==(
+    Number of substeps of the external forces in the last step (1 without substepping).
 )==")
         .def(
             "set_time",
