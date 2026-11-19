@@ -93,6 +93,42 @@ namespace shammodels::sph {
         Tscal eta_sink = 0.05;
     };
 
+    /**
+     * @brief Configuration of the substepping of the external forces (RESPA)
+     *
+     * When enabled, the time step uses the hybrid leapfrog of Liptai & Price (2019, MNRAS 485,
+     * 819, Sec. 6.3, eqs. 78-85), which reduces to the external force substepping of Phantom (Price
+     * et al. 2018, Sec. 2.3.3) in the Newtonian limit. The accelerations are split into
+     *
+     * - slow ("SPH") accelerations: hydrodynamics, artificial viscosity, MHD, dust and self
+     *   gravity, held in the `axyz` field and integrated with the SPH time step,
+     * - fast ("external") accelerations: external forces and the sink particles gravity (sink
+     *   <-> gas and sink <-> sink), held in the `axyz_ext` field and integrated over `m` equal
+     *   substeps of the SPH time step.
+     *
+     * The SPH time step only accounts for the slow accelerations (eq. 94), the substep length is
+     * set by the fast ones (eq. 95) and the sink-sink criterion.
+     */
+    template<class Tscal>
+    struct SubsteppingConfig {
+        /// Whether the substepping is enabled
+        bool enabled = false;
+
+        /// Maximum number of substeps per SPH step, the step throws above
+        u32 max_substeps = 10000;
+
+        /**
+         * @brief Relative tolerance of the implicit kick with velocity dependent external forces
+         *
+         * The fixed point iteration of eqs. 86-87 stops once max_a |v_a^{k+1} - v_a^k| /
+         * |v_a^{k+1}| is below this value (eq. 90).
+         */
+        Tscal implicit_kick_tol = 1e-12;
+
+        /// Maximum number of iterations of the implicit kick, the step throws above
+        u32 implicit_kick_max_iter = 100;
+    };
+
     template<class Tvec>
     struct ParticleKillingConfig {
         using Tscal = shambase::VecComponent<Tvec>;
@@ -668,6 +704,36 @@ struct shammodels::sph::SolverConfig {
 
     //////////////////////////////////////////////////////////////////////////////////////////////
     // CFL Configuration (END)
+    //////////////////////////////////////////////////////////////////////////////////////////////
+
+    //////////////////////////////////////////////////////////////////////////////////////////////
+    // Substepping Configuration
+    //////////////////////////////////////////////////////////////////////////////////////////////
+
+    /// The configuration of the substepping of the external forces
+    SubsteppingConfig<Tscal> substepping_config;
+
+    /// Whether the external forces are substepped (see SubsteppingConfig)
+    inline bool do_substepping() const { return substepping_config.enabled; }
+
+    /**
+     * @brief Enable or disable the substepping of the external forces
+     *
+     * @param enabled Whether to substep the external forces
+     * @param max_substeps Maximum number of substeps per SPH step
+     * @param implicit_kick_tol Relative tolerance of the implicit kick (velocity dependent forces)
+     * @param implicit_kick_max_iter Maximum number of iterations of the implicit kick
+     */
+    inline void set_substepping(
+        bool enabled,
+        u32 max_substeps           = 10000,
+        Tscal implicit_kick_tol    = 1e-12,
+        u32 implicit_kick_max_iter = 100) {
+        substepping_config = {enabled, max_substeps, implicit_kick_tol, implicit_kick_max_iter};
+    }
+
+    //////////////////////////////////////////////////////////////////////////////////////////////
+    // Substepping Configuration (END)
     //////////////////////////////////////////////////////////////////////////////////////////////
 
     //////////////////////////////////////////////////////////////////////////////////////////////
@@ -1259,6 +1325,23 @@ struct shammodels::sph::SolverConfig {
                 "Non-ideal MHD is experimental, please enable experimental features to use it");
         }
 
+        if (do_substepping()) {
+            shamrock::experimental_feature_check(
+                "Substepping of the external forces is experimental, please enable experimental "
+                "features to use it");
+
+            // the positions are not wrapped in the box during the substeps, while the shearing
+            // box force depends on the position in the box
+            using EF_ShearingBoxForce = typename ExtForceConfig::ShearingBoxForce;
+            for (auto &var_force : ext_force_config.ext_forces) {
+                if (std::holds_alternative<EF_ShearingBoxForce>(var_force.val)) {
+                    shambase::throw_with_loc<std::invalid_argument>(
+                        "the substepping of the external forces is not compatible with the "
+                        "shearing box force");
+                }
+            }
+        }
+
         using EOSBarotropic = typename EOSConfig::Barotropic;
         if (const EOSBarotropic *eos = std::get_if<EOSBarotropic>(&eos_config.config)) {
             if (!(eos->cs0 > 0) || !(eos->rho0 > 0) || !(eos->gamma0 > 1)) {
@@ -1312,6 +1395,25 @@ namespace shammodels::sph {
             ON_RANK_0(shamlog_warn_ln(
                 "SPHConfig", "eta_sink not found when deserializing, defaulting to", p.eta_sink));
         }
+    }
+
+    /// Serializes a SubsteppingConfig object to a JSON object.
+    template<class Tscal>
+    inline void to_json(nlohmann::json &j, const SubsteppingConfig<Tscal> &p) {
+        j = nlohmann::json{
+            {"enabled", p.enabled},
+            {"max_substeps", p.max_substeps},
+            {"implicit_kick_tol", p.implicit_kick_tol},
+            {"implicit_kick_max_iter", p.implicit_kick_max_iter}};
+    }
+
+    /// Deserializes a SubsteppingConfig object from a JSON object.
+    template<class Tscal>
+    inline void from_json(const nlohmann::json &j, SubsteppingConfig<Tscal> &p) {
+        j.at("enabled").get_to(p.enabled);
+        j.at("max_substeps").get_to(p.max_substeps);
+        j.at("implicit_kick_tol").get_to(p.implicit_kick_tol);
+        j.at("implicit_kick_max_iter").get_to(p.implicit_kick_max_iter);
     }
 
     // JSON serialization for ParticleKillingConfig
@@ -1514,6 +1616,7 @@ namespace shammodels::sph {
             {"cfl_config", p.cfl_config},
             {"unit_sys", p.unit_sys},
             {"show_cfl_detail", p.show_cfl_detail},
+            {"substepping_config", p.substepping_config},
             // mhd config
             {"mhd_config", p.mhd_config},
             // dust config
@@ -1608,6 +1711,7 @@ namespace shammodels::sph {
         _get_to_if_contains("cfl_config", p.cfl_config);
         _get_to_if_contains("unit_sys", p.unit_sys);
         _get_to_if_contains("show_cfl_detail", p.show_cfl_detail);
+        _get_to_if_contains("substepping_config", p.substepping_config);
         _get_to_if_contains("mhd_config", p.mhd_config);
         _get_to_if_contains("dust_config", p.dust_config);
         _get_to_if_contains("self_grav_config", p.self_grav_config);
