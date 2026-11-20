@@ -130,7 +130,7 @@
 #include "shamsolvergraph/node/NodeMapEdge.hpp"
 #include "shamsolvergraph/node/NodeSetEdge.hpp"
 #include "shamsolvergraph/node/OperationIf.hpp"
-#include "shamsolvergraph/node/OperationRepeat.hpp"
+#include "shamsolvergraph/node/OperationFor.hpp"
 #include "shamsolvergraph/node/OperationSequence.hpp"
 #include "shamsys/NodeInstance.hpp"
 #include "shamsys/legacy/log.hpp"
@@ -1676,7 +1676,7 @@ void shammodels::sph::Solver<Tvec, Kern>::init_solver_graph() {
                 }));
 
         auto substep_loop = solver_graph.register_node(
-            "substep loop", OperationRepeat("substep loop", substep_body));
+            "substep loop", OperationFor("substep loop", substep_body));
         shambase::get_check_ref(substep_loop).set_edges(n_substeps);
 
         solver_graph.register_node(
