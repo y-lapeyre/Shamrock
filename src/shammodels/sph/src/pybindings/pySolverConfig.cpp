@@ -532,6 +532,41 @@ namespace shammodels::sph::pybindings {
             self.gpart_mass = gpart_mass;
         });
         config_cls.def(
+            "set_substepping",
+            [](TConfig &self,
+               bool enabled,
+               u32 max_substeps,
+               Tscal implicit_kick_tol,
+               u32 implicit_kick_max_iter) {
+                self.set_substepping(
+                    enabled, max_substeps, implicit_kick_tol, implicit_kick_max_iter);
+            },
+            py::arg("enabled"),
+            py::kw_only(),
+            py::arg("max_substeps")           = 10000,
+            py::arg("implicit_kick_tol")      = 1e-12,
+            py::arg("implicit_kick_max_iter") = 100,
+            R"==(
+    Enable or disable the substepping of the external forces (experimental).
+    Implements the hybrid leapfrog of Liptai & Price (2019, MNRAS 485, 819, Sec. 6.3), which reduces
+    to the external force substepping of Phantom in the Newtonian limit. The SPH (slow)
+    accelerations are integrated with the SPH timestep, while the external forces and the sink
+    particle gravity (fast accelerations) are integrated over equal substeps of it. With
+    substepping on, the ``axyz`` field holds the SPH acceleration only, and ``axyz_ext`` the fast
+    one.
+    Parameters
+    ----------
+    enabled : bool
+        Whether to substep the external forces.
+    max_substeps : int
+        Maximum number of substeps per SPH step, the step throws above.
+    implicit_kick_tol : float
+        Relative tolerance of the implicit kick used with velocity dependent external forces
+        (Lense-Thirring, velocity dissipation).
+    implicit_kick_max_iter : int
+        Maximum number of iterations of the implicit kick, the step throws above.
+)==");
+        config_cls.def(
             "add_kill_sphere",
             [](TConfig &self, const Tvec &center, Tscal radius) {
                 self.particle_killing.add_kill_sphere(center, radius);
